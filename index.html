@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Steel & Sulfur</title>
+
+<style>
+
+body{
+    margin:0;
+    background:#111;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    height:100vh;
+    overflow:hidden;
+    font-family:Courier New, monospace;
+}
+
+#game-wrapper{
+    position:relative;
+    border:3px solid #444;
+    box-shadow:0 0 25px rgba(0,0,0,0.8);
+}
+
+canvas{
+    display:block;
+    background:#000;
+    image-rendering:pixelated;
+}
+
+#ui-layer{
+    position:absolute;
+    top:0;
+    left:0;
+    width:calc(100% - 30px);
+    padding:15px;
+    display:flex;
+    justify-content:space-between;
+    z-index:10;
+    pointer-events:none;
+    color:#00ff41;
+    font-size:22px;
+    text-shadow:2px 2px 4px #000;
+}
+
+.stat-box{
+    background:rgba(0,0,0,0.5);
+    padding:8px 12px;
+    border:1px solid #00ff41;
+}
+
+#controls-hint{
+    position:absolute;
+    bottom:0;
+    width:100%;
+    text-align:center;
+    padding:8px 0;
+    background:rgba(0,0,0,0.5);
+    color:white;
+    font-size:14px;
+}
+
+</style>
+</head>
+
+<body>
+
+<div id="game-wrapper">
+
+    <div id="ui-layer">
+
+        <div class="stat-box">
+            HEALTH:
+            <span id="health-val">100</span>%
+        </div>
+
+        <div class="stat-box">
+            SCORE:
+            <span id="score-val">0</span>
+        </div>
+
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="controls-hint">
+        [A/D] движение • [K] прыжок • [SPACE] атака
+    </div>
+
+</div>
+
+<script>
+
+// =====================================
+// CANVAS
+// =====================================
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+canvas.width = 1280;
+canvas.height = 720;
+
+// =====================================
+// GAME CONST
+// =====================================
+
+const GRAVITY = 0.8;
+const GROUND_Y = 620;
+const ENEMIES_BEFORE_BOSS = 10;
+
+// =====================================
+// GAME STATE
+// =====================================
+
+let score = 0;
+let enemiesKilled = 0;
+
+let enemies = [];
+let boss = null;
+
+let isBossWave = false;
+
+let keys = {};
+
+let gameStarted = false;
+
+// =====================================
+// ASSETS
+// =====================================
+
+// ВАЖНО:
+// Используем ТОЛЬКО прямые PNG ссылки
+
+const assets = {};
+
+assets.hero = new Image();
+assets.enemy = new Image();
+assets.boss = new Image();
+assets.background = new Image();
+
+// Твои ссылки
+
+assets.hero.src =
+'https://i.postimg.cc/YSV6QgYp/Gemini-Generated-Image-x8fj43x8fj43x8fj-removebg-preview.png';
+
+assets.enemy.src =
+'https://i.postimg.cc/Bv8DZ6yT/Gemini-Generated-Image-97wu8w97wu8w97wu-removebg-preview.png';
+
+assets.boss.src =
+'https://i.postimg.cc/9M54WByQ/Gemini-Generated-Image-a9orwea9orwea9or-removebg-preview.png';
+
+assets.background.src =
+'https://i.postimg.cc/52YXcrD5/Chat-GPT-Image-2-iun-2026-g-18-12-20.png';
+
+// =====================================
+// PLAYER
+// =====================================
+
+class Player{
+
+    constructor(){
+
+        this.x = 100;
+        this.y = GROUND_Y - 100;
+
+        this.w = 100;
+        this.h = 100;
+
+        this.velX = 0;
+        this.velY = 0;
+
+        this.speed = 6;
+
+        this.isJumping = false;
+        this.isAttacking = false;
+
+        this.health = 100;
+    }
+
+    update(){
+
+        if(keys['a'] || keys['ф']){
+
+            this.velX = -this.speed;
+        }
+        else if(keys['d'] || keys['в']){
+
+            this.velX = this.speed;
+        }
+        else{
+
+            this.velX *= 0.8;
+        }
+
+        if((keys['k'] || keys['л']) && !this.isJumping){
+
+            this.velY = -18;
+            this.isJumping = true;
+        }
+
+        this.velY += GRAVITY;
+
+        this.x += this.velX;
+        this.y += this.velY;
+
+        if(this.y > GROUND_Y - this.h){
+
+            this.y = GROUND_Y - this.h;
+            this.velY = 0;
+            this.isJumping = false;
+        }
+
+        if(this.x < 0){
+
+            this.x = 0;
+        }
+
+        if(this.x + this.w > canvas.width){
+
+            this.x = canvas.width - this.w;
+        }
+    }
+
+    draw(){
+
+        if(assets.hero.complete){
+
+            ctx.drawImage(
+                assets.hero,
+                this.x,
+                this.y,
+                this.w,
+                this.h
+            );
+        }
+        else{
+
+            ctx.fillStyle = 'lime';
+
+            ctx.fillRect(
+                this.x,
+                this.y,
+                this.w,
+                this.h
+            );
+        }
+
+        // ATTACK EFFECT
+
+        if(this.isAttacking){
+
+            ctx.fillStyle =
+            'rgba(0,255,100,0.4)';
+
+            ctx.fillRect(
+                this.x + this.w - 10,
+                this.y + 30,
+                80,
+                40
+            );
+        }
+    }
+}
+
+// =====================================
+// ENEMY
+// =====================================
+
+class Enemy{
+
+    constructor(){
+
+        this.w = 80;
+        this.h = 80;
+
+        this.x = canvas.width + 100;
+
+        this.baseY = GROUND_Y - 90;
+        this.y = this.baseY;
+
+        this.speed =
+        3 + Math.random() * 2;
+    }
+
+    update(){
+
+        this.x -= this.speed;
+
+        this.y =
+        this.baseY +
+        Math.sin(Date.now()/200) * 5;
+    }
+
+    draw(){
+
+        if(assets.enemy.complete){
+
+            ctx.drawImage(
+                assets.enemy,
+                this.x,
+                this.y,
+                this.w,
+                this.h
+            );
+        }
+        else{
+
+            ctx.fillStyle = 'red';
+
+            ctx.fillRect(
+                this.x,
+                this.y,
+                this.w,
+                this.h
+            );
+        }
+    }
+}
+
+// =====================================
+// BOSS
+// =====================================
+
+class Boss{
+
+    constructor(){
+
+        this.w = 220;
+        this.h = 220;
+
+        this.x = canvas.width + 100;
+        this.y = GROUND_Y - this.h;
+
+        this.health = 150;
+        this.maxHealth = 150;
+
+        this.speed = 2;
+        this.direction = -1;
+    }
+
+    update(){
+
+        this.x +=
+        this.speed * this.direction;
+
+        if(this.x < 700){
+
+            this.direction = 1;
+        }
+
+        if(this.x > canvas.width - this.w){
+
+            this.direction = -1;
+        }
+    }
+
+    draw(){
+
+        // HP BAR
+
+        ctx.fillStyle = '#000';
+
+        ctx.fillRect(
+            canvas.width/2 - 150,
+            20,
+            300,
+            20
+        );
+
+        ctx.fillStyle = '#ff0000';
+
+        ctx.fillRect(
+            canvas.width/2 - 150,
+            20,
+            (this.health / this.maxHealth)
+            * 300,
+            20
+        );
+
+        if(assets.boss.complete){
+
+            ctx.drawImage(
+                assets.boss,
+                this.x,
+                this.y,
+                this.w,
+                this.h
+            );
+        }
+        else{
+
+            ctx.fillStyle = 'purple';
+
+            ctx.fillRect(
+                this.x,
+                this.y,
+                this.w,
+                this.h
+            );
+        }
+    }
+}
+
+// =====================================
+// COLLISION
+// =====================================
+
+function isColliding(a,b){
+
+    return (
+
+        a.x < b.x + b.w &&
+        a.x + a.w > b.x &&
+        a.y < b.y + b.h &&
+        a.y + a.h > b.y
+    );
+}
+
+// =====================================
+// PLAYER
+// =====================================
+
+const player = new Player();
+
+// =====================================
+// INPUT
+// =====================================
+
+window.addEventListener('keydown', e=>{
+
+    keys[e.key.toLowerCase()] = true;
+
+    if(e.code === 'Space'){
+
+        player.isAttacking = true;
+
+        setTimeout(()=>{
+
+            player.isAttacking = false;
+
+        },150);
+    }
+});
+
+window.addEventListener('keyup', e=>{
+
+    keys[e.key.toLowerCase()] = false;
+});
+
+// =====================================
+// GAME LOOP
+// =====================================
+
+function gameLoop(){
+
+    ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    // =================================
+    // BACKGROUND
+    // =================================
+
+    if(assets.background.complete){
+
+        ctx.drawImage(
+            assets.background,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+    }
+    else{
+
+        let grad =
+        ctx.createLinearGradient(
+            0,
+            0,
+            0,
+            canvas.height
+        );
+
+        grad.addColorStop(0,'#1a2a6c');
+        grad.addColorStop(1,'#000');
+
+        ctx.fillStyle = grad;
+
+        ctx.fillRect(
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+    }
+
+    // =================================
+    // GROUND
+    // =================================
+
+    ctx.fillStyle =
+    'rgba(0,0,0,0.5)';
+
+    ctx.fillRect(
+        0,
+        GROUND_Y,
+        canvas.width,
+        canvas.height - GROUND_Y
+    );
+
+    // =================================
+    // PLAYER
+    // =================================
+
+    player.update();
+    player.draw();
+
+    // =================================
+    // ENEMIES
+    // =================================
+
+    if(!isBossWave){
+
+        if(Math.random() < 0.02){
+
+            enemies.push(new Enemy());
+        }
+
+        if(
+            enemiesKilled >=
+            ENEMIES_BEFORE_BOSS
+        ){
+
+            isBossWave = true;
+            boss = new Boss();
+        }
+    }
+
+    enemies.forEach((enemy,index)=>{
+
+        enemy.update();
+        enemy.draw();
+
+        // ATTACK
+
+        if(
+
+            player.isAttacking &&
+
+            player.x + player.w + 40 >
+            enemy.x &&
+
+            player.x <
+            enemy.x + enemy.w
+        ){
+
+            enemies.splice(index,1);
+
+            score += 10;
+            enemiesKilled++;
+
+            document.getElementById(
+                'score-val'
+            ).innerText = score;
+        }
+
+        // DAMAGE
+
+        if(isColliding(player,enemy)){
+
+            player.health -= 0.2;
+        }
+
+        // REMOVE
+
+        if(enemy.x < -100){
+
+            enemies.splice(index,1);
+        }
+    });
+
+    // =================================
+    // BOSS
+    // =================================
+
+    if(boss){
+
+        boss.update();
+        boss.draw();
+
+        if(
+
+            player.isAttacking &&
+
+            player.x + player.w + 60 >
+            boss.x &&
+
+            player.x <
+            boss.x + boss.w
+        ){
+
+            boss.health -= 0.5;
+
+            if(boss.health <= 0){
+
+                score += 1000;
+
+                boss = null;
+
+                enemiesKilled = 0;
+                isBossWave = false;
+
+                document.getElementById(
+                    'score-val'
+                ).innerText = score;
+            }
+        }
+
+        if(isColliding(player,boss)){
+
+            player.health -= 0.3;
+        }
+    }
+
+    // =================================
+    // UI
+    // =================================
+
+    document.getElementById(
+        'health-val'
+    ).innerText = Math.max(
+        0,
+        Math.ceil(player.health)
+    );
+
+    // =================================
+    // GAME OVER
+    // =================================
+
+    if(player.health > 0){
+
+        requestAnimationFrame(
+            gameLoop
+        );
+    }
+    else{
+
+        ctx.fillStyle =
+        'rgba(0,0,0,0.7)';
+
+        ctx.fillRect(
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+
+        ctx.fillStyle = 'red';
+
+        ctx.font =
+        'bold 70px Courier New';
+
+        ctx.textAlign = 'center';
+
+        ctx.fillText(
+            'MISSION FAILED',
+            canvas.width/2,
+            canvas.height/2
+        );
+    }
+}
+
+// =====================================
+// START SCREEN
+// =====================================
+
+function drawStartScreen(){
+
+    ctx.fillStyle = '#000';
+
+    ctx.fillRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    ctx.fillStyle = '#00ff41';
+
+    ctx.textAlign = 'center';
+
+    ctx.font =
+    'bold 60px Courier New';
+
+    ctx.fillText(
+        'STEEL & SULFUR',
+        canvas.width/2,
+        canvas.height/2 - 50
+    );
+
+    ctx.font =
+    '26px Courier New';
+
+    ctx.fillText(
+        'КЛИКНИ ДЛЯ СТАРТА',
+        canvas.width/2,
+        canvas.height/2 + 40
+    );
+}
+
+drawStartScreen();
+
+// =====================================
+// START GAME
+// =====================================
+
+canvas.addEventListener('click', ()=>{
+
+    if(!gameStarted){
+
+        gameStarted = true;
+
+        gameLoop();
+    }
+});
+
+</script>
+
+</body>
+</html>
